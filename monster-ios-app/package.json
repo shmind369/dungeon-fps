@@ -1,0 +1,21 @@
+{
+  "name": "monster-ios-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "iOS app (Capacitor 8) for Monster Generator, with AdMob ads. Built by GitHub Actions (no Mac needed).",
+  "scripts": {
+    "build:web": "node scripts/build-web.mjs",
+    "sync": "node scripts/build-web.mjs && npx cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor-community/admob": "8.5.1",
+    "@capacitor/core": "^8.4.2",
+    "@capacitor/filesystem": "^8.0.0",
+    "@capacitor/ios": "^8.4.2",
+    "@capacitor/share": "^8.0.0",
+    "@capacitor/status-bar": "^8.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.4.2"
+  }
+}

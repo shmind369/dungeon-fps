@@ -1,0 +1,161 @@
+name: Monster iOS Build (Signed + upload to App Store Connect)
+
+# Builds Monster Generator, signs it, and uploads it to App Store Connect (TestFlight).
+# The web app comes from the "games" repository (main branch). Secrets used (same ones as the Wanderer's Dungeon build):
+#   IOS_P12_BASE64, IOS_P12_PASSWORD      Apple Distribution certificate (.p12)
+#   ASC_API_KEY_P8_BASE64, ASC_KEY_ID, ASC_ISSUER_ID   App Store Connect API key
+# signing = automatic (default): Xcode creates / refreshes the App ID and the provisioning profile with the API key. Nothing else to register.
+# signing = manual: uses a provisioning profile stored in the secret IOS_PROVISION_MONSTER_BASE64 (profile name "Monster Generator App Store").
+on:
+  workflow_dispatch:
+    inputs:
+      signing:
+        description: 'Signing method'
+        type: choice
+        options: [automatic, manual]
+        default: automatic
+      games_ref:
+        description: 'Branch or tag of the games repository to build the web app from'
+        default: 'main'
+      marketing_version:
+        description: 'Version shown in the App Store (CFBundleShortVersionString)'
+        default: '1.0'
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      KEYCHAIN_PASSWORD: temporary-ci-keychain-password
+      TEAM_ID: NHJQ6LPWVG
+      BUNDLE_ID: com.shmind369.monstergenerator
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Checkout the Monster Generator web app (games repository)
+        uses: actions/checkout@v4
+        with:
+          repository: shmind369/games
+          ref: ${{ inputs.games_ref || 'main' }}
+          path: games-src
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install npm dependencies
+        working-directory: monster-ios-app
+        run: npm ci
+
+      - name: Copy the web app and sync Capacitor
+        working-directory: monster-ios-app
+        run: |
+          npm run build:web
+          npx cap sync ios
+
+      - name: Import signing certificate into a temporary keychain
+        working-directory: monster-ios-app/ios/App
+        run: |
+          echo "$IOS_P12_BASE64" | base64 --decode > certificate.p12
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security set-keychain-settings -lut 21600 build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+
+          security import certificate.p12 -k build.keychain -P "$IOS_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" build.keychain
+
+          security list-keychains -d user -s build.keychain login.keychain
+          rm -f certificate.p12
+        env:
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+
+      - name: Write the App Store Connect API key
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_API_KEY_P8_BASE64" | base64 --decode > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+        env:
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+
+      - name: Install provisioning profile (manual signing only)
+        if: ${{ inputs.signing == 'manual' }}
+        run: |
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "$IOS_PROVISION_BASE64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/MonsterGeneratorAppStore.mobileprovision
+        env:
+          IOS_PROVISION_BASE64: ${{ secrets.IOS_PROVISION_MONSTER_BASE64 }}
+
+      - name: Archive the app
+        working-directory: monster-ios-app/ios/App
+        run: |
+          VERSIONS="MARKETING_VERSION=${{ inputs.marketing_version }} CURRENT_PROJECT_VERSION=${{ github.run_number }}"
+          if [ "${{ inputs.signing }}" = "manual" ]; then
+            xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+              -archivePath "$PWD/build/App.xcarchive" \
+              -destination 'generic/platform=iOS' \
+              CODE_SIGN_STYLE=Manual \
+              CODE_SIGN_IDENTITY="Apple Distribution" \
+              DEVELOPMENT_TEAM="$TEAM_ID" \
+              PROVISIONING_PROFILE_SPECIFIER="Monster Generator App Store" \
+              $VERSIONS \
+              archive
+          else
+            xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+              -archivePath "$PWD/build/App.xcarchive" \
+              -destination 'generic/platform=iOS' \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+              -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+              CODE_SIGN_STYLE=Automatic \
+              DEVELOPMENT_TEAM="$TEAM_ID" \
+              $VERSIONS \
+              archive
+          fi
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+
+      - name: Export signed .ipa
+        working-directory: monster-ios-app/ios/App
+        run: |
+          if [ "${{ inputs.signing }}" = "manual" ]; then
+            xcodebuild -exportArchive \
+              -archivePath "$PWD/build/App.xcarchive" \
+              -exportPath "$PWD/build/ipa" \
+              -exportOptionsPlist ../exportOptions.plist
+          else
+            xcodebuild -exportArchive \
+              -archivePath "$PWD/build/App.xcarchive" \
+              -exportPath "$PWD/build/ipa" \
+              -exportOptionsPlist ../exportOptions-automatic.plist \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" \
+              -authenticationKeyID "$ASC_KEY_ID" \
+              -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          fi
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+
+      - name: Upload signed .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: MonsterGenerator-ios-signed
+          path: monster-ios-app/ios/App/build/ipa/*.ipa
+
+      - name: Upload build to App Store Connect
+        working-directory: monster-ios-app/ios/App
+        run: |
+          IPA_PATH=$(ls build/ipa/*.ipa)
+          xcrun altool --upload-app -f "$IPA_PATH" -t ios \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

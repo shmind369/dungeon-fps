@@ -1,0 +1,50 @@
+name: Monster iOS Build (Preview - no signing)
+
+# Builds Monster Generator for the iOS Simulator without any Apple account or secret.
+# Run this first to check that the project builds. (The Monster Generator web app is taken from the "games" repository, main branch.)
+on:
+  workflow_dispatch:
+    inputs:
+      games_ref:
+        description: 'Branch or tag of the games repository to build the web app from'
+        default: 'main'
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Checkout the Monster Generator web app (games repository)
+        uses: actions/checkout@v4
+        with:
+          repository: shmind369/games
+          ref: ${{ inputs.games_ref || 'main' }}
+          path: games-src
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install npm dependencies
+        working-directory: monster-ios-app
+        run: npm ci
+
+      - name: Copy the web app and sync Capacitor
+        working-directory: monster-ios-app
+        run: |
+          npm run build:web
+          npx cap sync ios
+
+      - name: Build for iOS Simulator (no Apple account or signing required)
+        working-directory: monster-ios-app/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
