@@ -1,0 +1,12 @@
+{
+  "appId": "com.shmind369.monstergenerator",
+  "appName": "Monster Generator",
+  "webDir": "www",
+  "backgroundColor": "#0b0b16",
+  "ios": {
+    "backgroundColor": "#0b0b16",
+    "contentInset": "never",
+    "scrollEnabled": false,
+    "allowsLinkPreview": false
+  }
+}
